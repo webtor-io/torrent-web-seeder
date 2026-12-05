@@ -233,7 +233,7 @@ func TestUploadReadServesFile(t *testing.T) {
 	hdr := rec.Header()
 	if rec.Code != 200 || rec.Body.String() != "0123456789" ||
 		hdr.Get("Content-Type") != "application/octet-stream" ||
-		hdr.Get("Content-Disposition") != `attachment; filename="a.mkv"` ||
+		hdr.Get("Content-Disposition") != `attachment; filename=a.mkv` ||
 		hdr.Get("Access-Control-Allow-Origin") != "*" ||
 		hdr.Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("GET: %d %q %v", rec.Code, rec.Body.String(), hdr)
