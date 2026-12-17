@@ -463,6 +463,11 @@ var promStreamStalls = prometheus.NewCounterVec(prometheus.CounterOpts{
 
 func init() {
 	prometheus.MustRegister(promStreamStalls)
+	// Every path starts at 0, so the first stall after a pod start counts in
+	// increase() and rate() instead of creating the series at 1.
+	for _, p := range []string{"torrent", "cache", "upload"} {
+		promStreamStalls.WithLabelValues(p)
+	}
 }
 
 // watchStall cancels a stream that has made no progress for timeout: a
