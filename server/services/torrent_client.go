@@ -151,6 +151,7 @@ type clientSettings struct {
 	ua                         string
 	noUpload                   bool
 	seed                       bool
+	uploadReciprocalOnly       bool
 	dUTP                       bool
 	dIPv6                      bool
 	dWebTorrent                bool
@@ -215,6 +216,7 @@ const (
 	HttpProxyFlag                  = "http-proxy"
 	NoUploadFlag                   = "no-upload"
 	SeedFlag                       = "seed"
+	UploadReciprocalOnlyFlag       = "upload-reciprocal-only"
 	DisableUtpFlag                 = "disable-utp"
 	DisableIPv6Flag                = "disable-ipv6"
 	DisableWebTorrentFlag          = "disable-webtorrent"
@@ -272,6 +274,11 @@ func RegisterTorrentClientFlags(f []cli.Flag) []cli.Flag {
 			Name:   SeedFlag,
 			Usage:  "seed",
 			EnvVar: "SEED",
+		},
+		cli.BoolFlag{
+			Name:   UploadReciprocalOnlyFlag,
+			Usage:  "with --seed, keep seeding's peer connections but upload only to a peer that has pieces we want, at most 100 KiB beyond what we read from it",
+			EnvVar: "UPLOAD_RECIPROCAL_ONLY",
 		},
 		cli.BoolFlag{
 			Name:   DisableWebTorrentFlag,
@@ -460,6 +467,7 @@ func NewTorrentClient(c *cli.Context) (*TorrentClient, error) {
 		totalHalfOpenConns:         c.Int(TotalHalfOpenConnsFlag),
 		noUpload:                   c.Bool(NoUploadFlag),
 		seed:                       c.Bool(SeedFlag),
+		uploadReciprocalOnly:       c.Bool(UploadReciprocalOnlyFlag),
 		maxUnverifiedBytes:         ub,
 		debug:                      c.Bool(Debug),
 		minDialTimeout:             c.Duration(MinDialTimeoutFlag),
@@ -506,6 +514,7 @@ func (s *TorrentClient) get() (*torrent.Client, error) {
 	}
 	cfg.NoUpload = s.noUpload
 	cfg.Seed = s.seed
+	cfg.ReciprocalUploadOnly = s.uploadReciprocalOnly
 	cfg.DisableUTP = s.dUTP
 	// Without an IPv6 route every IPv6 tracker announce fails at once with
 	// "sendto: network is unreachable" and is retried: 175-275k warnings an
