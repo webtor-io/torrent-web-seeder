@@ -189,7 +189,7 @@ func (u *Upload) serveFile(w http.ResponseWriter, r *http.Request, h, p string) 
 		// hold .lock, and so the dir, from the cleaner for as long as it
 		// stays connected.
 		tw := NewTouchWriter(w, nil, u.ws.tom, h, h)
-		go watchStall(r.Context(), func() { release(); abortWrite(r) }, tw.LastWrite, u.ws.stallTimeout, logger)
+		go watchStall(r.Context(), func() { release(); abortWrite(r) }, tw.LastWrite, u.ws.stallTimeout, "upload", logger)
 		serveWithValidators(tw, r, p, time.Unix(0, 0), etag, f)
 		return
 	}

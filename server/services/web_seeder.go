@@ -21,6 +21,7 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 
+	"github.com/prometheus/client_golang/prometheus"
 	log "github.com/sirupsen/logrus"
 	"github.com/urfave/cli"
 	"github.com/webtor-io/torrent-web-seeder/server/services/uploads"
@@ -354,7 +355,7 @@ func (s *WebSeeder) serveFile(w http.ResponseWriter, r *http.Request, h string, 
 		// under ServeContent, abortWrite fails a Write the client blocks, and
 		// the response ends short.
 		tw := NewTouchWriter(w, nil, s.tom, h, h)
-		go watchStall(r.Context(), func() { release(); abortWrite(r) }, tw.LastWrite, s.stallTimeout, logWithField)
+		go watchStall(r.Context(), func() { release(); abortWrite(r) }, tw.LastWrite, s.stallTimeout, "cache", logWithField)
 		serveWithValidators(tw, r, p, lastMod, etag, file)
 		return
 	}
@@ -380,7 +381,7 @@ func (s *WebSeeder) serveFile(w http.ResponseWriter, r *http.Request, h string, 
 			}
 			return write
 		}
-		go watchStall(ctx, func() { cancel(); abortWrite(r) }, progress, s.stallTimeout, logWithField)
+		go watchStall(ctx, func() { cancel(); abortWrite(r) }, progress, s.stallTimeout, "torrent", logWithField)
 	}
 	if err != nil {
 		if writeRefusal(w, err) {
@@ -455,12 +456,21 @@ func (s *WebSeeder) storeVerdict(h string) error {
 	}
 }
 
+var promStreamStalls = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "torrent_web_seeder_stream_stalls_total",
+	Help: "Streams cancelled by the stall guard after stream-stall-timeout without progress, by what was served: torrent, cache, upload",
+}, []string{"path"})
+
+func init() {
+	prometheus.MustRegister(promStreamStalls)
+}
+
 // watchStall cancels a stream that has made no progress for timeout: a
 // request whose client is gone or whose swarm is dead would otherwise hold
 // its torrent (and a goroutine) until the process restarts. lastProgress is
 // when the stream last moved, called once a tick; a stream that just started
-// counts from start.
-func watchStall(ctx context.Context, cancel context.CancelFunc, lastProgress func() time.Time, timeout time.Duration, logger *log.Entry) {
+// counts from start. from is the label path of promStreamStalls.
+func watchStall(ctx context.Context, cancel context.CancelFunc, lastProgress func() time.Time, timeout time.Duration, from string, logger *log.Entry) {
 	if timeout <= 0 {
 		return
 	}
@@ -478,6 +488,7 @@ func watchStall(ctx context.Context, cancel context.CancelFunc, lastProgress fun
 			}
 			if idle := time.Since(last); idle > timeout {
 				logger.WithField("idle", idle.Round(time.Second)).Warn("stream stalled, cancelling")
+				promStreamStalls.WithLabelValues(from).Inc()
 				cancel()
 				return
 			}

@@ -335,6 +335,7 @@ All configuration via CLI flags and environment variables.
 | `--http-proxy` | `HTTP_PROXY` | — | HTTP proxy for tracker/webseed requests |
 | `--no-upload` | `NO_UPLOAD` | `false` | Disable uploading |
 | `--seed` | `SEED` | `false` | Continue seeding after download |
+| `--upload-reciprocal-only` | `UPLOAD_RECIPROCAL_ONLY` | `false` | With `--seed`: keep seeding's peer connections, but upload only to a peer that has pieces we want, at most 100 KiB beyond what we read from it. Applies to account clients too |
 | `--disable-utp` | `DISABLE_UTP` | `false` | Disable uTP protocol |
 | `--disable-webtorrent` | `DISABLE_WEBTORRENT` | `false` | Disable WebTorrent |
 | `--disable-webseeds` | `DISABLE_WEBSEEDS` | `false` | Disable webseeds |
@@ -445,6 +446,7 @@ Prometheus metrics exported on `:8083/metrics`:
 | `torrent_web_seeder_time_to_first_peer_ms` | Histogram | Latency to first peer connection |
 | `torrent_web_seeder_time_to_first_byte_ms` | Histogram | Latency to first downloaded byte |
 | `torrent_web_seeder_stall_*_seconds_total` | Counter | Stall detection (discovery/idle/download) |
+| `torrent_web_seeder_stream_stalls_total` | Counter | Streams cut after `--stream-stall-timeout` without progress, by `path`: `torrent`, `cache`, `upload` |
 
 ## License
 

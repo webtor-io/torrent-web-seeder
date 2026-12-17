@@ -28,6 +28,7 @@ func torrentClientFromFlags(t *testing.T, args ...string) *TorrentClient {
 
 type cfgSeen struct {
 	noDHT, disablePEX, noPortForwarding bool
+	seed, reciprocal                    bool
 	listenPort                          int
 	ua                                  string
 	download, dial                      *rate.Limiter
@@ -40,6 +41,8 @@ func seeing(dst *cfgSeen) func(*torrent.ClientConfig) {
 			noDHT:            cfg.NoDHT,
 			disablePEX:       cfg.DisablePEX,
 			noPortForwarding: cfg.NoDefaultPortForwarding,
+			seed:             cfg.Seed,
+			reciprocal:       cfg.ReciprocalUploadOnly,
 			listenPort:       cfg.ListenPort,
 			ua:               cfg.HTTPUserAgent,
 			download:         cfg.DownloadRateLimiter,
@@ -106,6 +109,42 @@ func TestAccountClientsShareLimiters(t *testing.T) {
 		if seen[0].dial.Limit() != c.dial {
 			t.Fatalf("%v: dial limit %v, want %v", c.args, seen[0].dial.Limit(), c.dial)
 		}
+	}
+}
+
+// --upload-reciprocal-only reaches every Client the pod builds: the pod's and
+// an account's (private torrents are not left out). Without it neither gets it.
+func TestUploadReciprocalOnly_AllClients(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		env  string // UPLOAD_RECIPROCAL_ONLY; "" leaves it unset
+		want bool
+	}{
+		{"flag", []string{"--seed", "--upload-reciprocal-only"}, "", true},
+		{"env", []string{"--seed"}, "true", true},
+		{"unset", []string{"--seed"}, "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.env != "" {
+				t.Setenv("UPLOAD_RECIPROCAL_ONLY", c.env)
+			}
+			tc := torrentClientFromFlags(t, append(c.args, "--data-dir", t.TempDir())...)
+			var seen [2]cfgSeen
+			for i, cc := range []*TorrentClient{tc, tc.forUser()} {
+				cc.testConfig = seeing(&seen[i])
+				cl, err := cc.get()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { cl.Close() })
+			}
+			for i, name := range []string{"pod", "account"} {
+				if !seen[i].seed || seen[i].reciprocal != c.want {
+					t.Errorf("%s Client: Seed %v, ReciprocalUploadOnly %v; want true, %v", name, seen[i].seed, seen[i].reciprocal, c.want)
+				}
+			}
+		})
 	}
 }
 

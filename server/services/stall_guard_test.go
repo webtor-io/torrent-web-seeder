@@ -17,22 +17,32 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/time/rate"
 )
 
-// A stream with no progress is cancelled after the timeout; one that keeps
-// writing is not; a disabled timeout never cancels.
+// streamStalls reads torrent_web_seeder_stream_stalls_total{path=from}.
+func streamStalls(from string) float64 {
+	return testutil.ToFloat64(promStreamStalls.WithLabelValues(from))
+}
+
+// A stream with no progress is cancelled after the timeout and counted once;
+// one that keeps writing is not; a disabled timeout never cancels.
 func TestWatchStall(t *testing.T) {
 	logger := log.WithField("test", "stall")
 
 	// No progress at all: cancelled once idle > timeout.
+	stalls := streamStalls("torrent")
 	ctx, cancel := context.WithCancel(context.Background())
-	go watchStall(ctx, cancel, func() time.Time { return time.Time{} }, 60*time.Millisecond, logger)
+	go watchStall(ctx, cancel, func() time.Time { return time.Time{} }, 60*time.Millisecond, "torrent", logger)
 	select {
 	case <-ctx.Done():
 	case <-time.After(400 * time.Millisecond):
 		t.Fatal("stalled stream was not cancelled")
+	}
+	if d := streamStalls("torrent") - stalls; d != 1 {
+		t.Fatalf("stalled stream counted %v times, want 1", d)
 	}
 
 	// Progress keeps it alive.
@@ -53,20 +63,34 @@ func TestWatchStall(t *testing.T) {
 			}
 		}
 	}()
-	go watchStall(ctx2, cancel2, func() time.Time { return time.Unix(0, last.Load()) }, 60*time.Millisecond, logger)
+	stalls = streamStalls("torrent")
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchStall(ctx2, cancel2, func() time.Time { return time.Unix(0, last.Load()) }, 60*time.Millisecond, "torrent", logger)
+	}()
 	time.Sleep(250 * time.Millisecond)
 	close(stop)
 	if ctx2.Err() != nil {
 		t.Fatal("a progressing stream must not be cancelled")
 	}
+	cancel2() // before it would stall with progress stopped
+	<-watched
+	if d := streamStalls("torrent") - stalls; d != 0 {
+		t.Fatalf("a progressing stream counted %v stalls", d)
+	}
 
 	// Disabled.
+	stalls = streamStalls("torrent")
 	ctx3, cancel3 := context.WithCancel(context.Background())
 	defer cancel3()
-	go watchStall(ctx3, cancel3, func() time.Time { return time.Time{} }, 0, logger)
+	go watchStall(ctx3, cancel3, func() time.Time { return time.Time{} }, 0, "torrent", logger)
 	time.Sleep(100 * time.Millisecond)
 	if ctx3.Err() != nil {
 		t.Fatal("timeout 0 must disable the guard")
+	}
+	if d := streamStalls("torrent") - stalls; d != 0 {
+		t.Fatalf("a disabled guard counted %v stalls", d)
 	}
 }
 
@@ -103,12 +127,13 @@ func TestStalledWriteEndsTheResponse(t *testing.T) {
 		name   string
 		onDisk int
 		budget int64
+		from   string // the stall's path label
 	}{
-		{"cache path", pieces, 0},
+		{"cache path", pieces, 0, "cache"},
 		// All but the last piece on disk and a budget of what is there:
 		// eviction is on, so the cache path leaves the file to the torrent,
 		// and nothing is evicted.
-		{"torrent path", pieces - 1, pieceLen * (pieces - 1)},
+		{"torrent path", pieces - 1, pieceLen * (pieces - 1), "torrent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info := &metainfo.Info{Name: "big.bin", PieceLength: pieceLen, Length: pieceLen * pieces, Pieces: makeDummyPieces(pieces)}
@@ -139,6 +164,11 @@ func TestStalledWriteEndsTheResponse(t *testing.T) {
 
 			ws, _ := zPod(t, dataDir, mi, tc.budget, 300*time.Millisecond)
 			h := ih.HexString()
+			var stalls [3]float64
+			labels := [3]string{"cache", "torrent", "upload"}
+			for i, l := range labels {
+				stalls[i] = streamStalls(l)
+			}
 			served := make(chan struct{})
 			srv := httptest.NewUnstartedServer(nil)
 			srv.Config = newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +196,41 @@ func TestStalledWriteEndsTheResponse(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("a response its client stopped reading still runs 5 s after its 300 ms stall timeout")
 			}
+			for i, l := range labels {
+				want := 0.0
+				if l == tc.from {
+					want = 1
+				}
+				if d := streamStalls(l) - stalls[i]; d != want {
+					t.Errorf("stalls{path=%q} +%v, want +%v", l, d, want)
+				}
+			}
 		})
+	}
+}
+
+// An upload read whose client stops reading is cut too, and counted under
+// path="upload".
+func TestUploadReadStallCounted(t *testing.T) {
+	ws, data := upSeeder(t)
+	ws.stallTimeout = 300 * time.Millisecond
+	upDir(t, data, upID, map[string]string{"Name/a.mkv": "0123456789"})
+	aborted := make(chan struct{})
+	req := httptest.NewRequest(http.MethodGet, "/"+upID+"/Name/a.mkv", nil)
+	req = req.WithContext(context.WithValue(req.Context(), connKey{}, abortConn{aborted: aborted}))
+	stalls := streamStalls("upload")
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		ws.ServeHTTP(&stuckWriter{h: http.Header{}, writing: make(chan struct{}), unblock: aborted}, req)
+	}()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("an upload read its client stopped reading still runs 5 s after its 300 ms stall timeout")
+	}
+	if d := streamStalls("upload") - stalls; d != 1 {
+		t.Fatalf("stalls{path=\"upload\"} +%v, want +1", d)
 	}
 }
 
