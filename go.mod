@@ -141,7 +141,7 @@ require (
 	zombiezen.com/go/sqlite v1.4.2 // indirect
 )
 
-replace github.com/anacrolix/torrent => github.com/webtor-io/torrent v0.0.0-20261228183158-67a5af2de4f8
+replace github.com/anacrolix/torrent => github.com/webtor-io/torrent v0.0.0-20261228191951-8a56554fbce5
 
 replace github.com/anacrolix/utp => github.com/webtor-io/utp v0.2.1-0.20260503123918-24e7018d4f71
 
