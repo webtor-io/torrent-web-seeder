@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/pkg/errors"
 	log "github.com/sirupsen/logrus"
@@ -45,12 +46,35 @@ func (s *TorrentStoreMap) get(h string) (*metainfo.MetaInfo, error) {
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to pull torrent from the torrent store")
 	}
-	reader := bytes.NewReader(r.Torrent)
-	mi, err := metainfo.Load(reader)
+	mi, err := parseStoredTorrent(r.Torrent)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to parse torrent")
 	}
 	log.Info("torrent pulled successfully")
+	return mi, nil
+}
+
+// parseStoredTorrent decodes a torrent from the store and checks its info as
+// the client does when it adds one. The cold stats, the file index and the
+// file counts use the info without the client, and the store keeps whatever was
+// uploaded: a short info can claim a piece count or paths that take the whole
+// process down.
+func parseStoredTorrent(b []byte) (*metainfo.MetaInfo, error) {
+	mi, err := metainfo.Load(bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil {
+		return nil, err
+	}
+	if err = torrent.ValidateInfo(&info); err != nil {
+		return nil, err
+	}
+	if info.PieceLength == 0 {
+		// Valid for an empty torrent, but the storage divides by it.
+		return nil, errors.New("zero piece length")
+	}
 	return mi, nil
 }
 
